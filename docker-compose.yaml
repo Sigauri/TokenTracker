@@ -1,0 +1,39 @@
+services:
+
+  
+  database:
+    image: postgres
+    container_name: TokenTrackrPostgres
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    restart: always
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 1s
+      timeout: 30s
+      retries: 30
+
+
+
+  bot:
+    working_dir: /app
+    build:
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+       - PYTHONPATH=/app/bot
+    volumes:
+      - ./:/app
+    ports:
+      - "5679:5678"
+    restart: always
+    depends_on:
+      - database
+
+volumes:
+  postgres_data:
+      
