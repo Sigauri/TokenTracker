@@ -15,4 +15,4 @@ async def process_any_message(message: Message):
     async with async_session() as session:
         latest_symbols.reverse()
         msg = "Последние пары\n" + "\n".join(f"- {sym}" for sym in latest_symbols)
-        await broadcast_message(message.bot, session=session, text=msg)
+        await message.answer(msg)

@@ -21,4 +21,4 @@ async def process_any_message(message: Message):
             await session.commit()
 
     user_id = str(message.from_user.id)
-    await message.answer(user_id)
+    await message.answer("Добро пожаловать!")
