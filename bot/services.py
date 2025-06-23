@@ -19,3 +19,4 @@ async def broadcast_message(bot: Bot, session: AsyncSession, text: str):
         except Exception as e:
             # Handle exceptions (blocked bot, invalid user, etc)
             print(f"Failed to send message to {user_id}: {e}")
+
