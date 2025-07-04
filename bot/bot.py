@@ -14,7 +14,7 @@ from db import engine
 
 
 from bot.state import latest_symbols
-from constants import BINANCE_SPOT_URL, BINANCE_FUTURES_URL
+from constants import BINANCE_SPOT_URL, BINANCE_FUTURES_URL, MAX_RETRIES, RETRY_DELAY
 
 from services import get_all_user_ids, broadcast_message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,20 +37,49 @@ async def init_db():
 
 
 async def fetch_binance_symbols() -> tuple[list[str], list[str]]:
-    """Fetch trading symbols from Binance Spot and Futures."""
-    async with httpx.AsyncClient() as client:
-        spot_response = await client.get(BINANCE_SPOT_URL)
-        futures_response = await client.get(BINANCE_FUTURES_URL)
+    """Fetch trading symbols from Binance Spot and Futures with timeout, retries, and logging."""
+    timeout = httpx.Timeout(10.0)  # 10-second timeout for requests
 
-        spot_data = spot_response.json()
-        futures_data = futures_response.json()
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                logger.info(f"[Attempt {attempt}] Fetching symbols from Binance...")
 
-        spot_symbols = [s['symbol'] for s in spot_data['symbols']
-                        if s['status'] == 'TRADING' and s['quoteAsset'] == 'USDT']
-        futures_symbols = [s['symbol'] for s in futures_data['symbols']
-                           if s['status'] == 'TRADING' and s['quoteAsset'] == 'USDT']
+                spot_response = await client.get(BINANCE_SPOT_URL)
+                futures_response = await client.get(BINANCE_FUTURES_URL)
 
-        return spot_symbols, futures_symbols
+                # Raise if status is not 2xx
+                spot_response.raise_for_status()
+                futures_response.raise_for_status()
+
+                # Log rate limit usage if available
+                logger.info("Spot X-MBX-USED-WEIGHT-1M: %s", spot_response.headers.get("X-MBX-USED-WEIGHT-1M"))
+                logger.info("Futures X-MBX-USED-WEIGHT-1M: %s", futures_response.headers.get("X-MBX-USED-WEIGHT-1M"))
+
+                spot_data = spot_response.json()
+                futures_data = futures_response.json()
+
+                spot_symbols = [
+                    s['symbol'] for s in spot_data['symbols']
+                    if s['status'] == 'TRADING' and s['quoteAsset'] == 'USDT'
+                ]
+                futures_symbols = [
+                    s['symbol'] for s in futures_data['symbols']
+                    if s['status'] == 'TRADING' and s['quoteAsset'] == 'USDT'
+                ]
+
+                return spot_symbols, futures_symbols
+
+        except (httpx.RequestError, httpx.HTTPStatusError) as e:
+            logger.warning(f"Request error during Binance fetch (attempt {attempt}): {e}")
+        except Exception as e:
+            logger.exception(f"Unexpected error fetching Binance symbols (attempt {attempt}): {e}")
+
+        if attempt < MAX_RETRIES:
+            await asyncio.sleep(RETRY_DELAY * attempt)  # exponential backoff
+
+    logger.error("Failed to fetch Binance symbols after multiple retries.")
+    return [], []
 
 
 async def broadcast_new_symbols(bot: Bot, symbols: set[str], label: str):
@@ -60,7 +89,7 @@ async def broadcast_new_symbols(bot: Bot, symbols: set[str], label: str):
     async with AsyncSession(engine) as session:
         message = f"🆕 Новая пара ({label}):\n" + "\n".join(f"- {sym}" for sym in sorted(symbols))
         await broadcast_message(bot, session, message)
-
+    
 
 async def poll_tokens(bot: Bot):
     """Periodically fetch and compare token lists from Binance."""
