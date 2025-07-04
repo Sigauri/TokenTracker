@@ -19,11 +19,21 @@ from constants import BINANCE_SPOT_URL, BINANCE_FUTURES_URL, MAX_RETRIES, RETRY_
 from services import get_all_user_ids, broadcast_message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# Configure logging early
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(filename)s:%(lineno)d #%(levelname)-8s [%(asctime)s] - %(name)s - %(message)s",
-)
+
+log_format = "%(filename)s:%(lineno)d #%(levelname)-8s [%(asctime)s] - %(name)s - %(message)s"
+
+# Create handlers
+file_handler = logging.FileHandler("bot.log", mode="a", encoding="utf-8")
+file_handler.setFormatter(logging.Formatter(log_format))
+file_handler.setLevel(logging.INFO)
+
+console_handler = logging.StreamHandler()
+console_handler.setFormatter(logging.Formatter(log_format))
+console_handler.setLevel(logging.INFO)
+
+# Apply to root logger
+logging.basicConfig(level=logging.INFO, handlers=[file_handler, console_handler])
+
 logger = logging.getLogger(__name__)
 
 previous_spot_symbols = set()
