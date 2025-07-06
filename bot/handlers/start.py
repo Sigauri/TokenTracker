@@ -1,9 +1,9 @@
 from aiogram import Router
 from aiogram.types import Message
 from aiogram.filters import Command
-from db import async_session
+from bot.db import async_session
 
-from models import User
+from bot.models import User
 from sqlalchemy import select
 
 router: Router = Router()

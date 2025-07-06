@@ -2,132 +2,85 @@ import os
 import sys 
 
 import asyncio
-import logging
+
+
+from bot.logger import logger
 
 from aiogram import Bot, Dispatcher
-from handlers import start, last
+from bot.handlers import start, last
 import httpx
-from settings import settings
 
-from models import Base, User
-from db import engine
+from common.settings  import settings
+from common.redis_client import redis_client
+
+from bot.models import Base, User
+from bot.db import engine
 
 
 from bot.state import latest_symbols
-from constants import BINANCE_SPOT_URL, BINANCE_FUTURES_URL, MAX_RETRIES, RETRY_DELAY
+from poller.constants import BINANCE_SPOT_URL, BINANCE_FUTURES_URL, MAX_RETRIES, RETRY_DELAY
 
-from services import get_all_user_ids, broadcast_message
+from bot.services import get_all_user_ids, broadcast_message_users, broadcast_message_groups
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
-log_format = "%(filename)s:%(lineno)d #%(levelname)-8s [%(asctime)s] - %(name)s - %(message)s"
-
-# Create handlers
-file_handler = logging.FileHandler("bot.log", mode="a", encoding="utf-8")
-file_handler.setFormatter(logging.Formatter(log_format))
-file_handler.setLevel(logging.INFO)
-
-console_handler = logging.StreamHandler()
-console_handler.setFormatter(logging.Formatter(log_format))
-console_handler.setLevel(logging.INFO)
-
-# Apply to root logger
-logging.basicConfig(level=logging.INFO, handlers=[file_handler, console_handler])
-
-logger = logging.getLogger(__name__)
-
-previous_spot_symbols = set()
-previous_futures_symbols = set()
-
+previous_symbols_cache = {}
 
 async def init_db():
     """Initialize database schema."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
+async def preload_previous_symbols_cache():
+    global previous_symbols_cache
+    keys = await redis_client.keys("*:symbols")
+    for key in keys:
+        current_symbols = await redis_client.lrange(key, 0, -1)
+        previous_symbols_cache[key] = current_symbols
 
-async def fetch_binance_symbols() -> tuple[list[str], list[str]]:
-    """Fetch trading symbols from Binance Spot and Futures with timeout, retries, and logging."""
-    timeout = httpx.Timeout(10.0)  # 10-second timeout for requests
-
-    for attempt in range(1, MAX_RETRIES + 1):
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                logger.info(f"[Attempt {attempt}] Fetching symbols from Binance...")
-
-                spot_response = await client.get(BINANCE_SPOT_URL)
-                futures_response = await client.get(BINANCE_FUTURES_URL)
-
-                # Raise if status is not 2xx
-                spot_response.raise_for_status()
-                futures_response.raise_for_status()
-
-                # Log rate limit usage if available
-                logger.info("Spot X-MBX-USED-WEIGHT-1M: %s", spot_response.headers.get("X-MBX-USED-WEIGHT-1M"))
-                logger.info("Futures X-MBX-USED-WEIGHT-1M: %s", futures_response.headers.get("X-MBX-USED-WEIGHT-1M"))
-
-                spot_data = spot_response.json()
-                futures_data = futures_response.json()
-
-                spot_symbols = [
-                    s['symbol'] for s in spot_data['symbols']
-                    if s['status'] == 'TRADING' and s['quoteAsset'] == 'USDT'
-                ]
-                futures_symbols = [
-                    s['symbol'] for s in futures_data['symbols']
-                    if s['status'] == 'TRADING' and s['quoteAsset'] == 'USDT'
-                ]
-
-                return spot_symbols, futures_symbols
-
-        except (httpx.RequestError, httpx.HTTPStatusError) as e:
-            logger.warning(f"Request error during Binance fetch (attempt {attempt}): {e}")
-        except Exception as e:
-            logger.exception(f"Unexpected error fetching Binance symbols (attempt {attempt}): {e}")
-
-        if attempt < MAX_RETRIES:
-            await asyncio.sleep(RETRY_DELAY * attempt)  # exponential backoff
-
-    logger.error("Failed to fetch Binance symbols after multiple retries.")
-    return [], []
-
-
-async def broadcast_new_symbols(bot: Bot, symbols: set[str], label: str):
-    """Send broadcast message with newly listed symbols."""
-    if not symbols:
-        return
-    async with AsyncSession(engine) as session:
-        message = f"🆕 Новая пара ({label}):\n" + "\n".join(f"- {sym}" for sym in sorted(symbols))
-        await broadcast_message(bot, session, message)
-    
 
 async def poll_tokens(bot: Bot):
-    """Periodically fetch and compare token lists from Binance."""
-    global previous_spot_symbols, previous_futures_symbols
+    global previous_symbols_cache
+    
+    
+    # Preload existing symbols once so we don't treat them as new
+    await preload_previous_symbols_cache()
 
+    
     while True:
-        spot_symbols, futures_symbols = await fetch_binance_symbols()
-        spot_set, futures_set = set(spot_symbols), set(futures_symbols)
+        keys = await redis_client.keys("*:symbols")  
 
-        # Track latest 15 + 15 symbols
-        latest_symbols.clear()
-        latest_symbols.extend(spot_symbols[-15:] + futures_symbols[-15:])
+        for key in keys:
+            platform, market_type, _ = key.split(":")
+            logger.info(f"Checking for new symbols on {platform} {market_type}...")
+            current_symbols = await redis_client.lrange(key, 0, -1)  
 
-        # Detect new tokens
-        new_spot = spot_set - previous_spot_symbols
-        new_futures = futures_set - previous_futures_symbols
+            prev_symbols = previous_symbols_cache.get(key, [])
+            new_symbols = set(current_symbols) - set(prev_symbols)
 
-        await broadcast_new_symbols(bot, new_spot, "Спот")
-        await broadcast_new_symbols(bot, new_futures, "Фьючерс")
+            if new_symbols:
+                logger.info(f"New symbols on {platform} {market_type}: {new_symbols}")
+                async with AsyncSession(engine) as session:
+                    text = (
+                        f"Новые пары на платформе *{platform}* _{market_type}_:\n"
+                        + "\n".join(f"`{symbol}`" for symbol in new_symbols)
+                    )
 
-        previous_spot_symbols = spot_set
-        previous_futures_symbols = futures_set
+                    # Broadcast to all users
+                    await broadcast_message_users(bot=bot, session=session, text=text)
 
-        await asyncio.sleep(60)
+                    # Broadcast to specific groups
+                    await broadcast_message_groups(bot=bot, platform=platform, text=text)
 
+               
+            previous_symbols_cache[key] = current_symbols
 
+        await asyncio.sleep(10)
+
+        
 async def main():
     await init_db()
+    
 
     bot = Bot(settings.bot_token)
     dp = Dispatcher()

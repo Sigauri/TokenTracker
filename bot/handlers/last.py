@@ -1,39 +1,75 @@
 from aiogram import Router
 from aiogram.types import Message
 from aiogram.filters import Command
-from db import async_session
+from bot.db import async_session
 
-from models import User
+from bot.models import User
 from sqlalchemy import select
-from bot.state import latest_symbols
-from services import get_all_user_ids, broadcast_message
+
+from common.redis_client import redis_client
+from bot.logger import logger
+
+from common.settings import settings
+
 router: Router = Router()
+
 
 
 
 @router.message(Command("last"))
 async def process_any_message(message: Message):
     async with async_session():
-        # Последние 30 символов — 15 спот и 15 фьючерсов
-        if len(latest_symbols) < 30:
-            await message.answer("Недостаточно данных для отображения последних пар.")
+
+
+        keys = await redis_client.keys("*:symbols")
+
+        platform_ids = {
+            "binance": settings.binance_group_id,
+            "bingx": settings.bingx_group_id,
+            "bitget": settings.bitget_group_id,
+        }
+
+        if not keys:
+            msg = "Нету пар."
+            await message.answer(msg)
             return
 
-        # Разделяем на спотовые и фьючерсные
-        symbols = list(latest_symbols)[-30:]  # Последние 30, если вдруг больше
-        spot = symbols[:15]
-        futures = symbols[15:]
 
-        spot.reverse()
-        futures.reverse()
+        if message.chat.type == "group":
+            for key in keys:
+                platform, market_type, _ = key.split(":")
+                if platform_ids.get(platform) != message.chat.id:
+                    continue
 
-        msg = (
-            "📊 Последние пары:\n\n"
-            "🔹 Спот:\n" +
-            "\n".join(f"- {sym}" for sym in spot) +
-            "\n\n-----------\n\n"
-            "🔸 Фьючерсы:\n" +
-            "\n".join(f"- {sym}" for sym in futures)
-        )
+                symbols = await redis_client.lrange(key, -15, -1)
+                if not symbols:
+                    continue
 
-        await message.answer(msg)
+                symbols = list(reversed(symbols))
+
+                escaped_symbols = [s for s in symbols]
+                msg = (
+                    f"*Последние 15 пар на платформе* _{platform}_ *{market_type}:*\n"
+                    + "\n".join(f"`{s}`" for s in escaped_symbols)
+                )
+
+                # Send the message to the group
+                await message.answer(msg, parse_mode="MarkdownV2")
+            return
+
+
+
+        for key in keys:
+            platform, market_type, _ = key.split(":")
+            symbols = await redis_client.lrange(key, -15, -1)
+            if not symbols:
+                continue
+
+            escaped_symbols = [s for s in symbols]
+            msg = (
+                f"*Последние 15 пар на платформе* _{platform}_ *{market_type}:*\n"
+                + "\n".join(f"`{s}`" for s in escaped_symbols)
+            )
+
+            # Send the message to the user
+            await message.answer(msg, parse_mode="MarkdownV2")
