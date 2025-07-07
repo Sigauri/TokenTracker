@@ -2,6 +2,7 @@ import asyncio
 
 from poller.BinanceFetcher import BinanceSymbolFetcher
 from poller.BingxFetcher import BingxSymbolFetcher
+from poller.BitGetFetcher import BitGetSymbolFetcher
 from poller.logger import logger
 
 import redis.asyncio as redis
@@ -13,7 +14,7 @@ import string
 
 from poller.constants import POLLING_INTERVAL
 
-fetchers = [BinanceSymbolFetcher(), BingxSymbolFetcher()]
+fetchers = [BinanceSymbolFetcher(), BingxSymbolFetcher(), BitGetSymbolFetcher()]
 
 async def init():
     global fetchers
