@@ -21,7 +21,8 @@ class BingxSymbolFetcher(BaseSymbolFetcher):
 
         def is_valid(symbol):
             return (
-                symbol.get('status') == 1 
+                symbol.get('status') == 1 and
+                symbol.get('symbol').endswith('USDT')
             )
 
         filtered_spot = [s for s in spot_data['data']['symbols'] if is_valid(s)]
