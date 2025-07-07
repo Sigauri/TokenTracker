@@ -22,11 +22,14 @@ async def init():
     for fetcher in fetchers:
         spot_symbols, futures_symbols = await fetcher.fetch()
         platform = fetcher.name.lower()
-        if not await redis_client.exists(f"{platform}:spot:symbols"):
-            await redis_client.rpush(f"{platform}:spot:symbols", *spot_symbols)
+        
+        if await redis_client.exists(f"{platform}:spot:symbols"):
+            await redis_client.delete(f"{platform}:spot:symbols")
+        await redis_client.rpush(f"{platform}:spot:symbols", *spot_symbols)
 
-        if not await redis_client.exists(f"{platform}:futures:symbols"):
-            await redis_client.rpush(f"{platform}:futures:symbols", *futures_symbols)
+        if await redis_client.exists(f"{platform}:futures:symbols"):
+            await redis_client.delete(f"{platform}:futures:symbols")
+        await redis_client.rpush(f"{platform}:futures:symbols", *futures_symbols)
 
 
     

@@ -19,17 +19,22 @@ class BitGetSymbolFetcher(BaseSymbolFetcher):
         spot_data = responses[0].json()
         futures_data = responses[1].json()
 
-        def is_valid(symbol):
+        def is_valid_spot(symbol):
             return (
                 symbol.get('quoteCoin') == "USDT"
-                and symbol.get('status') == "online"
+                and symbol.get('status') == 'online'
             )   
 
-        filtered_spot = [s for s in spot_data['data'] if is_valid(s)]
+        def is_valid_futures(symbol):
+            return (
+                symbol.get('quoteCoin') == "USDT"
+            )
+
+        filtered_spot = [s for s in spot_data['data'] if is_valid_spot(s)]
         sorted_spot = sorted(filtered_spot, key=lambda s: s.get('openTime', 0))
         spot_symbols = [s['symbol'] for s in sorted_spot]
 
-        filtered_futures = [f for f in futures_data['data'] if is_valid(f)]
+        filtered_futures = [f for f in futures_data['data'] if is_valid_futures(f)]
         sorted_futures = sorted(filtered_futures, key=lambda f: f.get('openTime', 0))
         futures_symbols = [f['symbol'] for f in sorted_futures]
 
