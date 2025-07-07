@@ -21,8 +21,9 @@ class BitGetSymbolFetcher(BaseSymbolFetcher):
 
         def is_valid(symbol):
             return (
-                symbol.get('quoteCoin') == "USDT" 
-            )
+                symbol.get('quoteCoin') == "USDT"
+                and symbol.get('status') == "online"
+            )   
 
         filtered_spot = [s for s in spot_data['data'] if is_valid(s)]
         sorted_spot = sorted(filtered_spot, key=lambda s: s.get('openTime', 0))
