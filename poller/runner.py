@@ -9,9 +9,6 @@ import redis.asyncio as redis
 from common.settings import settings
 from common.redis_client import redis_client
 
-import random
-import string
-
 from poller.constants import POLLING_INTERVAL
 
 fetchers = [BinanceSymbolFetcher(), BingxSymbolFetcher(), BitGetSymbolFetcher()]
@@ -67,13 +64,9 @@ def log_new_symbols(platform, new_spot_symbols, new_futures_symbols):
 
 
 
-async def poll_once(fetcher, transform_fn=None):
+async def poll_once(fetcher):
     platform = fetcher.name.lower()
     spot_symbols, futures_symbols = await fetcher.fetch()
-
-    if transform_fn:
-        spot_symbols = await transform_symbols(spot_symbols, platform, "spot")
-        futures_symbols = await transform_symbols(futures_symbols, platform, "futures")
 
     new_spot_symbols, new_futures_symbols = await symbols_diffing(fetcher, spot_symbols, futures_symbols)
 
@@ -81,12 +74,6 @@ async def poll_once(fetcher, transform_fn=None):
     log_new_symbols(platform, new_spot_symbols, new_futures_symbols)
 
 
-
-async def transform_symbols(symbols, platform, type):
-    """Transform symbols if a transformation function is provided."""
-    random_str = ''.join(random.choices(string.ascii_uppercase, k=4))
-    symbols.append(random_str+'-USDT')
-    return symbols
 
 async def main():
 
