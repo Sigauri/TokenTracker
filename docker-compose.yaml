@@ -1,18 +1,18 @@
-version: "3.9"
-
 services:
   database:
     image: postgres
     container_name: TokenTrackrPostgres
     environment:
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     ports:
       - "5432:5432"
     restart: always
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 1s
       timeout: 30s
       retries: 30
@@ -34,14 +34,20 @@ services:
     env_file: .env
     environment:
       - PYTHONPATH=/app
+      - POSTGRES_HOST=TokenTrackrPostgres
+      - POSTGRES_PORT=5432
+      - REDIS_HOST=TokenTrackrRedis
+      - REDIS_PORT=6379
     volumes:
       - ./:/app
     ports:
       - "5679:5679"
     restart: always
     depends_on:
-      - database
-      - redis  # Add redis since poller likely uses it
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
   bot:
     working_dir: /app
@@ -51,14 +57,20 @@ services:
     env_file: .env
     environment:
       - PYTHONPATH=/app
+      - POSTGRES_HOST=TokenTrackrPostgres
+      - POSTGRES_PORT=5432
+      - REDIS_HOST=TokenTrackrRedis
+      - REDIS_PORT=6379
     volumes:
       - ./:/app
     ports:
-      - "5678:5678" 
+      - "5678:5678"
     restart: always
     depends_on:
-      - database
-      - redis
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
 volumes:
   postgres_data:
